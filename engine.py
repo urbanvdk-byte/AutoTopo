@@ -399,8 +399,10 @@ async def process(cfg, files, old=None):
                 tree = network[l]
                 idx = tree.query(g, predicate="dwithin", distance=0.6)
                 if len(idx):
-                    cover = S.set_precision(S.union_all(tree.geometries.take(idx)),.001)
-                    if g.difference(cover.buffer(0.6)).length < 0.5:
+                    # Compare sampled road centre lines without buffering a noded network.
+                    sampled=S.get_coordinates(S.segmentize(g,0.4))
+                    near,_=tree.query(S.points(sampled),predicate="dwithin",distance=0.6)
+                    if len(np.unique(near))==len(sampled):
                         if match and key not in match["p"].setdefault(
                             "overture_segments", []
                         ):
@@ -500,7 +502,7 @@ async def process(cfg, files, old=None):
     return dict(cfg=cfg, items=items, report=report)
 
 import signs
-import topo
+import topo, terrain
 from html import escape
 NOTE = "Схема существующего положения выполнена на основании доступных картографических и пространственных данных. Не является результатом инженерно-геодезических изысканий. Геометрия отдельных объектов и пространственные характеристики подлежат уточнению в соответствии с задачами проектирования."
 CREDIT = "© OpenStreetMap contributors • openstreetmap.org/copyright • Overture Maps Foundation • ODbL 1.0"
@@ -523,6 +525,7 @@ styles = {
     "RELIEF_CONTOURS": ("a5764c", None, .19),
     "SLOPES": ("313833", None, .31),
     "TREE_ROWS": ("39705c", None, .26),
+    "CROWNS": ("688837", None, .18),
     "TREES": ("39705c", "ffffff", .28),
     "FENCES": ("777f79", None, 0.24),
     "STAIRS": ("58666b", None, 0.48),
@@ -600,6 +603,11 @@ def scene(p, hidden, mode, scale, context=False):
             stroke = "263238"
             fill = "ececec" if fill else None
         for h in parts(g):
+            if l=="CROWNS":
+                yield l,a["id"],h.buffer(1.05*unit),"678438","f2f7e8",.15*unit,f"{.4*unit} {.25*unit}",None,0
+                continue
+            if l=="RELIEF_CONTOURS" and a["src"]=="dem":
+                stroke,dash="a5764c",""
             if l in ("TREES","TREE_ROWS"):
                 yield from topo.vegetation(l,a["id"],h,unit)
                 continue
@@ -823,18 +831,26 @@ def finish(p,id,parent,before):
     p.update(id=id,parent=parent,date=datetime.datetime.now(datetime.timezone.utc).isoformat())
     r = p["report"]
     p["items"]=[a for a in p["items"] if a["src"]!="terrain"]
+    if any(a["layer"]=="RELIEF_CONTOURS" and a["src"]!="dem" for a in p["items"]):
+        p["items"]=[a for a in p["items"] if a["src"]!="dem"]
+        r["sources"].pop("dem",None)
     area=shape(p["items"][-1]["geometry"])
+    manual=[shape(a["geometry"]) for a in p["items"] if a["src"]=="manual" and a["layer"]=="TREES"]
+    if manual:
+        tree=S.STRtree(manual)
+        p["items"]=[a for a in p["items"] if a["src"]!="canopy" or not len(tree.query(shape(a["geometry"]),predicate="dwithin",distance=3))]
     for i,(g,left) in enumerate(topo.slope_candidates(p["items"][:])):
         p["items"].insert(-1,dict(id=f"terrain:{i}",layer="SLOPES",geometry=mapping(g),
             p=dict(downhill="left" if left else "right",method="По горизонталям, уклон ≥ 1:3"),
             src="terrain",grade="C",inside=area.intersects(g)))
+    r["quality"]["approximate"]=[a["id"] for a in p["items"] if a["grade"]=="C" and a["inside"]]
     r.update(note=NOTE, credit=CREDIT, version=id, parent=parent)
     r["layers"] = {}
     for a in p["items"]:
         if a["inside"]:
             r["layers"][a["layer"]] = r["layers"].get(a["layer"], 0) + 1
     r["missing"] = sorted(
-        set(styles)
+        (set(styles)-{"CROWNS"})
         - set(r["layers"])
         - {"PROJECT_BOUNDARY", "CONFLICTS", "APPROXIMATE"}
         | (
@@ -926,7 +942,23 @@ async def run(request):
     p=req.get("plan")
     op=req["op"]
     mode,scale=req["mode"],int(req["scale"])
-    if op=="mark":
+    if op=="extent":
+        result=list(transform(shape(p["items"][-1]["geometry"]).envelope,p["report"]["epsg"],4326).exterior.coords)
+    elif op=="review":
+        before=p["items"][:]
+        a=next(a for a in before if a["src"]=="canopy" and a["id"]==req["keyId"])
+        p["items"].remove(a)
+        if req["action"]=="accept":
+            p["items"].insert(-1,dict(a,layer="TREES",src="manual",id="manual:"+uuid.uuid4().hex,
+                                      p={"Источник":"Крона Meta/WRI, принята пользователем"}))
+        else:
+            p.setdefault("rejectedCrowns",[]).append(a["geometry"]["coordinates"])
+        result=finish(p,req["id"],p["id"],before)
+    elif op=="analyse":
+        before=p["items"][:]
+        terrain.analyse(p,req["dem"],req["trees"])
+        result=finish(p,req["id"],p["parent"] if req.get("building") else p["id"],before)
+    elif op=="mark":
         before=p["items"][:]
         area=shape(before[-1]["geometry"])
         layer=req["layer"]
@@ -1012,5 +1044,7 @@ async def run(request):
         else:
             keep=before if cfg["merge"] else [a for a in before if a["src"] in ("manual","file") and a["layer"] in ("SLOPES","TREES","TREE_ROWS","RELIEF_CONTOURS")]
             result=await process(cfg,files,keep)
+        if p:
+            result["rejectedCrowns"]=p.get("rejectedCrowns",[])
         finish(result,req["id"],cfg["parent"],before)
     return json.dumps(result,ensure_ascii=False,default=str)

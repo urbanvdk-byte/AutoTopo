@@ -50,7 +50,7 @@ async function api(url,body){
  if(op==='projects'){
    body.sheetScale=+el('scale').value;
    if(body.q!==data.cfg.q&&!body.q.match(/калинина.*8[24]/i))body.sources=body.sources.filter(s=>s==='osm');
-   return savePlan(await compute(op,{plan:await loadPlan(body.parent),body,id:crypto.randomUUID(),layers:Object.keys(names).filter(k=>!['PROJECT_BOUNDARY','GRID','DIMENSIONS','VERTICES'].includes(k)&&!k.endsWith('TEXT'))}));
+   return compute(op,{plan:await loadPlan(body.parent),body,id:crypto.randomUUID(),layers:Object.keys(names).filter(k=>!['CROWNS','PROJECT_BOUNDARY','GRID','DIMENSIONS','VERTICES'].includes(k)&&!k.endsWith('TEXT'))});
  }
  const plan=await loadPlan(key);
  if(op==='restore'){

@@ -43,6 +43,7 @@ const names = {
   GREEN_AREAS: "Зелёные зоны",
   LAWNS: "Газоны",
   SHRUBS: "Кустарники",
+  CROWNS: "Кроны · проверить",
   TREES: "Деревья",
   TREE_ROWS: "Ряды деревьев",
   SLOPES: "Откосы",
@@ -82,6 +83,8 @@ const src = {
     transportation: "Overture · Транспорт",
     cad: "НСПД · Участки",
     file: "Загруженные материалы",
+    canopy: "Спутниковые кроны · Meta/WRI",
+    dem: "Модель рельефа · Mapzen",
     manual: "Ручное нанесение",
     terrain: "Расчёт по горизонталям",
     project: "Параметры проекта",
@@ -574,8 +577,11 @@ on("mark",()=>{
   modal("Деревья и откосы",
     item("Расставить деревья","map-pin")+item("Нанести бровку откоса","pencil")+
     item("Загрузить горизонтали GeoJSON","upload")+
-    "<p>Штрихи показывают сторону спуска. Коричневые откосы рассчитаны по сближению горизонталей при уклоне от 1:3. Проверьте их на местности.</p><small>Горизонтали скрыты по умолчанию. Включите их на вкладке «Слои».</small>");
-  items(["trees","bank","contours"],t=>{
+    item("Определить рельеф и кроны","scan")+
+    "<p>Кроны во Владивостоке показаны пунктиром. Проверьте их по месту. Рельеф с шагом около 28 м подходит для общей оценки склонов.</p>"+
+    "<p>Штрихи показывают сторону спуска. Коричневые откосы рассчитаны по сближению горизонталей при уклоне от 1:3. Проверьте их на местности.</p><small>Нажмите на пунктирную крону, чтобы принять или исключить её. Горизонтали скрыты по умолчанию. Включите их на вкладке «Слои».</small>");
+  items(["trees","bank","contours","analyse"],t=>{
+    if(t==="analyse")return analyseCurrent();
     if(t!=="contours")return setTool(t);
     el("import").click();el("layer").value="RELIEF_CONTOURS";
   });
@@ -673,6 +679,24 @@ canvas.onpointerup = async (e) => {
   ctx.restore();
   if (a) {
     let o = data.index[a[1]];
+    if(o.src==="canopy"){
+      modal("Возможное дерево",
+        "<p>Высота по модели около "+esc(o.p["Высота кроны по модели, м"])+" м. Проверьте положение ствола. Для уточнения можно поставить дерево вручную.</p>"+
+        item("Принять как дерево","check")+item("Исключить точку","x"));
+      items(["accept","reject"],async action=>{
+        if(busy)return;
+        busy=true;
+        const view=[x,y,z];
+        try{
+          const plan=await compute("review",{plan:await loadPlan(id),keyId:o.id,action,id:crypto.randomUUID()});
+          await savePlan(plan);
+          if(action==="accept")hidden.delete("TREES");
+          await openPlan(plan.id);[x,y,z]=view;draw();
+          toast(action==="accept"?"Добавлено в слой деревьев":"Точка исключена");
+        }finally{busy=false}
+      });
+      return;
+    }
     modal(
       names[o.layer] || o.layer,
       "<p>" +
@@ -725,9 +749,18 @@ async function build() {
           ...upload,
         }
       : {};
-    let r = await api("projects", cfg);
+    let plan = await api("projects", cfg);
+    let info="";
+    if(el("autoTerrain").checked){
+      el("build").textContent="Анализ рельефа и крон…";
+      try{
+        [plan,info]=await enrich(plan,true);
+      }catch(err){console.error(err);info="План сохранён. Анализ не выполнен."}
+    }
     hidden = new Set(["CONFLICTS","RELIEF_CONTOURS"]);
-    await openPlan(r.id);
+    await savePlan(plan);
+    await openPlan(plan.id);
+    if(info)return toast(info);
     toast(
       data.report.sources.cad?.error
         ? "План готов. Границы участка не получены."
@@ -921,7 +954,7 @@ on("import", () => {
     "Добавление геометрии",
     '<p>GeoJSON в WGS 84. Для отдельного плана очистите адрес. Для добавления к текущей схеме сохраните адрес. Для горизонталей нужны линии с высотой ele в метрах или постоянной Z.</p><input type="file" id="file"><label>Слой для объектов без категории</label><select id="layer">' +
       Object.entries(names)
-        .filter(([k]) => !k.endsWith("TEXT") && !["GRID","VERTICES","DIMENSIONS","PROJECT_BOUNDARY"].includes(k))
+        .filter(([k]) => !k.endsWith("TEXT") && !["CROWNS","GRID","VERTICES","DIMENSIONS","PROJECT_BOUNDARY"].includes(k))
         .map(([k, v]) => '<option value="' + k + '">' + v + "</option>")
         .join("") +
       '</select><button class="primary" id="accept">Добавить к параметрам</button>',

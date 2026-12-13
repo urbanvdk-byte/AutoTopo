@@ -1,7 +1,7 @@
 importScripts("runtime/pyodide.js");
 async function start(){
  const py=await loadPyodide({indexURL:new URL('runtime/',location.href).href});
- await Promise.all([py.loadPackage(['shapely','pyproj']),...['topo','signs','engine'].map(async n=>{
+ await Promise.all([py.loadPackage(['shapely','pyproj']),...['topo','signs','terrain','engine'].map(async n=>{
    py.FS.writeFile(n+'.py',await (await fetch(n+'.py')).text())
  })]);
  py.runPython("from engine import run");

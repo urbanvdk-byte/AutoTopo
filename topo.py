@@ -372,6 +372,12 @@ def frame(p, scale, note, credit, hidden):
         RED,
     )
     yield txt(0, -66.55, credit, 0.92)
+    sources=p["report"]["sources"]
+    if "canopy" in sources or "dem" in sources:
+        refs=[]
+        if "canopy" in sources: refs.append("Кроны по Meta/WRI CHM 2024, © Maxar 2016, CC BY 4.0")
+        if "dem" in sources: refs.append("Рельеф по Mapzen Terrain, оценочно")
+        yield txt(0,-67.95," • ".join(refs),.86)
     for i, t in enumerate(textwrap.wrap(note, 148)):
         yield txt(0, -69.4 - i * 1.58, t, 0.91)
 

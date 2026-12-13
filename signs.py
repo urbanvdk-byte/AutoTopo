@@ -19,6 +19,7 @@ DESCRIPTIONS = {
     "ROAD_AXIS": "Ось дороги или проезда",
     "FOOTPATHS": "Пешеходная связь по оси",
     "STAIRS": "Лестница, условный знак",
+    "CROWNS": "Возможная крона, проверить",
     "TREES": "Дерево, центр ствола",
     "TREE_ROWS": "Ряд деревьев без отдельных точек",
     "RELIEF_CONTOURS": "Горизонталь",
@@ -118,7 +119,7 @@ def entries(p, scale, hidden):
         keys.add("DIMENSIONS")
         if scale <= 200:
             keys.add("VERTICES")
-    if any(a["grade"] == "C" and a["src"]!="terrain" for a in objs):
+    if any(a["grade"] == "C" and a["src"] not in ("terrain","canopy","dem") for a in objs):
         keys.add("APPROX")
     for l in POINTS:
         if not any(a["layer"] == l and point_code(a) for a in objs):
@@ -159,7 +160,9 @@ def legend(p, scale, hidden):
         yield txt(102, y, DESCRIPTIONS[l], min(1.47, gap * 0.38))
         x = 67
         c = S.Point(xy(x, y))
-        if l in ("TREES","TREE_ROWS"):
+        if l=="CROWNS":
+            yield "LEGEND","",c.buffer(s),"678438","f2f7e8",.15*s,f"{.4*s} {.25*s}",None,0
+        elif l in ("TREES","TREE_ROWS"):
             from topo import vegetation
             geom=c if l=="TREES" else S.LineString([xy(x-7,y),xy(x+7,y)])
             for mark in vegetation(l,"",geom,s):

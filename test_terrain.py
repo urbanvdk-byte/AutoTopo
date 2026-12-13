@@ -22,3 +22,19 @@ class TerrainTests(unittest.TestCase):
     def test_gentle_or_unknown(self):
         for pair in [[contour(0,0),contour(4,1)], [contour(0,0)], [contour(0,1),contour(1,1)]]:
             self.assertFalse(list(slope_candidates(pair)))
+
+
+class RasterTests(unittest.TestCase):
+    def test_constant_surface_and_void(self):
+        from terrain import contours
+        from shapely import box
+        for grid in [[[2,2],[2,2]], [[None,3],[2,4]]]:
+            self.assertFalse(list(contours(dict(grid=grid,x0=908400,y0=384880),32652,box(0,0,1e7,1e7))))
+
+    def test_continuous_interpolation(self):
+        from terrain import contours
+        from shapely import box
+        dem=dict(grid=[[1,9],[1,9]],x0=908400,y0=384880)
+        (height,line),=contours(dem,32652,box(0,0,1e7,1e7))
+        self.assertEqual(height,5)
+        self.assertTrue(26<line.length<30)
