@@ -1,0 +1,192 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <link rel="icon" href="data:," />
+    <title>GeoPlan AI — Подоснова</title>
+    <link rel="stylesheet" href="style.css" />
+    <script src="icons.js"></script>
+  </head>
+  <body>
+    <header>
+      <button id="menu" title="Параметры"><i data-lucide="menu"></i></button>
+      <div class="brand">
+        <svg viewBox="0 0 40 40">
+          <path fill="#05534f" d="M1 26 20 16 39 26 20 37Z" />
+          <path
+            fill="#0b9984"
+            stroke="white"
+            stroke-width="2"
+            d="M0 19 20 8 40 19 20 30Z"
+          />
+          <path
+            fill="#13b399"
+            stroke="white"
+            stroke-width="2"
+            d="M0 12 20 1 40 12 20 23Z"
+          />
+          <path
+            stroke="white"
+            stroke-width="1.7"
+            fill="none"
+            d="M10 17 20 12 28 17M20 12V6"
+          /></svg
+        >GeoPlan&nbsp;<b>AI</b>
+      </div>
+      <button id="project">
+        <i data-lucide="folder-open"></i
+        ><span id="title">Калинина, 82 и 84</span
+        ><i data-lucide="chevron-down"></i>
+      </button>
+      <div class="grow"></div>
+      <button id="history" title="История">
+        <i data-lucide="history"></i><span>История</span></button
+      ><button id="report" title="Отчёт">
+        <i data-lucide="file-chart-column"></i><span>Отчёт</span></button
+      ><button class="primary" id="export">
+        <i data-lucide="download"></i>Экспорт<i data-lucide="chevron-down"></i>
+      </button>
+    </header>
+    <main>
+      <aside>
+        <nav>
+          <button class="active" data-page="settings">
+            <i data-lucide="sliders-horizontal"></i>Параметры</button
+          ><button data-page="layers"><i data-lucide="layers"></i>Слои</button
+          ><button data-page="sources">
+            <i data-lucide="database"></i>Источники
+          </button>
+        </nav>
+        <section id="settings">
+          <article>
+            <h3>Объект</h3>
+            <label>Адрес или координаты</label>
+            <div class="field">
+              <i data-lucide="map-pin"></i
+              ><input
+                id="q"
+                placeholder="Город, улица, дом"
+                title="Несколько адресов разделите точкой с запятой"
+              /><button id="clear" title="Очистить">
+                <i data-lucide="x"></i>
+              </button>
+            </div>
+            <input id="cad" type="hidden"><button hidden id="cadInfo"></button>
+            <small>Новые адреса ищем через Nominatim, карту получаем из OSM. Проекты хранятся в этом браузере.</small>
+            <button id="import">
+              <i data-lucide="upload"></i>Загрузить файл
+            </button>
+          </article>
+          <article>
+            <h3>Область обработки</h3>
+            <div class="seg" id="area">
+              <button data-mode="circle">
+                <i data-lucide="circle-dashed"></i>Радиус</button
+              ><button data-mode="box">
+                <i data-lucide="square-dashed"></i>Квадрат</button
+              ><button data-mode="poly">
+                <i data-lucide="pentagon"></i>Полигон
+              </button>
+            </div>
+            <small
+              id="extentHint"
+              style="display: block; margin-top: 10px"
+            ></small>
+            <div class="range">
+              <input type="range" min="10" max="500" step="5" id="slider" />
+              <div class="field">
+                <input type="number" id="radius" min="10" max="750" /> м
+              </div>
+            </div>
+            <div class="row">
+              <label>Буфер, м</label
+              ><input id="buffer" type="number" min="0" max="500" />
+            </div>
+          </article>
+          <article>
+            <h3>Оформление</h3>
+            <div class="row">
+              <label>Масштаб листа</label
+              ><select id="scale">
+                <option value="100">1 : 100</option>
+                <option value="200">1 : 200</option>
+                <option value="500" selected>1 : 500</option>
+                <option value="1000">1 : 1000</option>
+                <option value="2000">1 : 2000</option>
+              </select>
+            </div>
+          </article>
+        </section>
+        <section id="layers" hidden></section>
+        <section id="sources" hidden></section>
+        <div class="submit">
+          <button id="build" class="primary">
+            <i data-lucide="layers-3"></i>Сформировать план
+          </button>
+        </div>
+      </aside>
+      <div id="map">
+        <canvas></canvas>
+        <div class="float left">
+          <button id="style">
+            <i data-lucide="map"></i><span>Топоплан</span
+            ><i data-lucide="chevron-down"></i></button
+          ><button id="legend" title="Условные обозначения">
+            <i data-lucide="list"></i><span>Знаки</span></button
+          ><button id="status"><em></em><span>План готов</span></button>
+        </div>
+        <div class="float right">
+          <button id="north" title="Север сетки">
+            <b>С</b
+            ><svg viewBox="0 0 22 24">
+              <path fill="#16403f" d="M11 0 1 23 11 18Z" />
+              <path fill="#8ca09f" d="M11 0 21 23 11 18Z" />
+            </svg>
+          </button>
+          <div>
+            <button id="plus" title="Приблизить">
+              <i data-lucide="plus"></i></button
+            ><button id="minus" title="Отдалить">
+              <i data-lucide="minus"></i></button
+            ><button id="fit" title="Вписать область">
+              <i data-lucide="maximize"></i>
+            </button>
+          </div>
+          <div>
+            <button id="measure" title="Измерить расстояние">
+              <i data-lucide="ruler"></i></button
+            ><button id="locate" title="Указать центр">
+              <i data-lucide="locate-fixed"></i>
+            </button>
+          </div>
+        </div>
+        <div id="tip" hidden></div>
+        <form>
+          <i data-lucide="sparkles"></i
+          ><input
+            placeholder="Спросите GeoPlan AI или введите команду…"
+            id="command"
+            autocomplete="off"
+          /><button type="button" id="help" title="Примеры команд">
+            <i data-lucide="circle-help"></i></button
+          ><button class="primary" title="Отправить">
+            <i data-lucide="arrow-up"></i>
+          </button>
+        </form>
+        <footer>
+          <span id="meter"></span><span id="coords"></span
+          ><span class="grow"></span><span id="crs"></span
+          ><a href="https://www.openstreetmap.org/copyright" target="_blank"
+            >© OpenStreetMap</a
+          ><a href="https://overturemaps.org/attribution/" target="_blank"
+            >Overture Maps</a
+          >
+        </footer>
+      </div>
+    </main>
+    <dialog></dialog>
+    <div id="toast" hidden></div>
+    <script src="fflate.js"></script><script src="jspdf.js"></script><script src="local.js"></script><script src="app.js"></script>
+  </body>
+</html>
