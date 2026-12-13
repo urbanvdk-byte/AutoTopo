@@ -25,7 +25,7 @@ let data,
   tool = "",
   points = [],
   drag,
-  hidden = new Set(["CONFLICTS"]),
+  hidden = new Set(["CONFLICTS","RELIEF_CONTOURS"]),
   timer,
   upload = {},
   polygon = null,
@@ -44,6 +44,8 @@ const names = {
   LAWNS: "Газоны",
   SHRUBS: "Кустарники",
   TREES: "Деревья",
+  TREE_ROWS: "Ряды деревьев",
+  SLOPES: "Откосы",
   PARKING_AREAS: "Парковки",
   PARKING_SPACES: "Машино-места",
   ROAD_AXIS: "Оси дорог",
@@ -80,6 +82,8 @@ const src = {
     transportation: "Overture · Транспорт",
     cad: "НСПД · Участки",
     file: "Загруженные материалы",
+    manual: "Ручное нанесение",
+    terrain: "Расчёт по горизонталям",
     project: "Параметры проекта",
   },
   styles = {
@@ -170,7 +174,9 @@ function layers() {
         );
       })
       .join("") +
+    '<button id="editTerrain">Деревья и откосы</button><p>Коричневые бровки рассчитаны по горизонталям. Штрихи направлены вниз.</p>' +
     "<p>Пунктир оранжевого цвета обозначает приближённую геометрию. Толщина линии оси не задаёт ширину дороги.</p></article>";
+  on("editTerrain",()=>el("mark").click());
   all("#layers input").forEach(
     (b) =>
       (b.onchange = () => {
@@ -442,7 +448,18 @@ function draw() {
     c.lineWidth = 2 / z;
     c.beginPath();
     points.forEach(([u, v], i) => (i ? c.lineTo(u, v) : c.moveTo(u, v)));
-    c.stroke();
+    if(tool!=="trees") c.stroke();
+    if(tool==="bank"){
+      const sign=el("side").dataset.side==="left"?-1:1;
+      for(let i=1;i<points.length;i++){
+        const [u,v]=points[i-1], dx=points[i][0]-u, dy=points[i][1]-v;
+        const len=Math.hypot(dx,dy);
+        for(let j=0;(j+.5)*6/z<len;j++){
+          const f=(j+.5)*6/z/len, h=sign*(j%2?6:12)/z/len;
+          c.beginPath();c.moveTo(u+dx*f,v+dy*f);c.lineTo(u+dx*f-dy*h,v+dy*f+dx*h);c.stroke();
+        }
+      }
+    }
     for (let [u, v] of points) {
       c.beginPath();
       c.arc(u, v, 4 / z, 0, 7);
@@ -507,11 +524,34 @@ function setTool(t) {
       {
         measure: "Выберите точки · Shift без привязки",
         poly: "Отметьте вершины",
+        trees: "Укажите стволы деревьев",
+        bank: "Проведите верхнюю бровку",
         locate: "Укажите центр на карте",
       }[t] +
       "</span> " +
+      (t==="bank"?'<button id="side" data-side="right">Спуск справа ⇄</button>':"")+
+      (["trees","bank"].includes(t)?'<button id="undoMark">Назад</button><button id="saveMark">Сохранить</button>':"")+
       (t == "poly" ? '<button id="done">Готово</button>' : "") +
       '<button id="stop">✕</button>';
+    if(t==="bank")on("side",()=>{
+      const b=el("side"),left=b.dataset.side==="right";
+      b.dataset.side=left?"left":"right";
+      b.textContent=left?"Спуск слева ⇄":"Спуск справа ⇄";draw();
+    });
+    if(["trees","bank"].includes(t)){
+      on("undoMark",()=>{points.pop();draw()});
+      on("saveMark",async()=>{
+        if(busy)return;
+        if(points.length<(t==="trees"?1:2))return toast(t==="trees"?"Укажите дерево":"Нужны две точки бровки");
+        busy=true;
+        const layer=t==="trees"?"TREES":"SLOPES", view=[x,y,z];
+        try{
+          const plan=await compute("mark",{layer,points,side:el("side")?.dataset.side||"right",plan:await loadPlan(id),id:crypto.randomUUID()});
+          await savePlan(plan); hidden.delete(layer);await openPlan(plan.id);
+          [x,y,z]=view;draw();toast("Сохранена новая версия плана");
+        }finally{busy=false}
+      });
+    }
     on("stop", () => {
       if (tool == "poly") setArea("circle");
       setTool("");
@@ -529,6 +569,17 @@ function setTool(t) {
 async function convert() {
   return api("coordinates/" + id, points);
 }
+on("mark",()=>{
+  if(!data)return;
+  modal("Деревья и откосы",
+    item("Расставить деревья","map-pin")+item("Нанести бровку откоса","pencil")+
+    item("Загрузить горизонтали GeoJSON","upload")+
+    "<p>Штрихи показывают сторону спуска. Коричневые откосы рассчитаны по сближению горизонталей при уклоне от 1:3. Проверьте их на местности.</p><small>Горизонтали скрыты по умолчанию. Включите их на вкладке «Слои».</small>");
+  items(["trees","bank","contours"],t=>{
+    if(t!=="contours")return setTool(t);
+    el("import").click();el("layer").value="RELIEF_CONTOURS";
+  });
+});
 on("measure", () => setTool(tool == "measure" ? "" : "measure"));
 on("locate", () => setTool(tool == "locate" ? "" : "locate"));
 all("#area button").forEach(
@@ -675,7 +726,7 @@ async function build() {
         }
       : {};
     let r = await api("projects", cfg);
-    hidden = new Set(["CONFLICTS"]);
+    hidden = new Set(["CONFLICTS","RELIEF_CONTOURS"]);
     await openPlan(r.id);
     toast(
       data.report.sources.cad?.error
@@ -868,7 +919,7 @@ on("project", () => historyList(true));
 on("import", () => {
   modal(
     "Добавление геометрии",
-    '<p>GeoJSON в WGS 84. Для отдельного плана очистите адрес. Для добавления к текущей схеме сохраните адрес.</p><input type="file" id="file"><label>Слой для объектов без категории</label><select id="layer">' +
+    '<p>GeoJSON в WGS 84. Для отдельного плана очистите адрес. Для добавления к текущей схеме сохраните адрес. Для горизонталей нужны линии с высотой ele в метрах или постоянной Z.</p><input type="file" id="file"><label>Слой для объектов без категории</label><select id="layer">' +
       Object.entries(names)
         .filter(([k]) => !k.endsWith("TEXT") && !["GRID","VERTICES","DIMENSIONS","PROJECT_BOUNDARY"].includes(k))
         .map(([k, v]) => '<option value="' + k + '">' + v + "</option>")
@@ -887,7 +938,9 @@ on("import", () => {
         layer: el("layer").value,
         crs: 4326,
       };
-      if(!el("q").value)el("merge").checked=false;
+      el("merge").checked=!!el("q").value && el("q").value===data.cfg.q;
+      page("settings"); $("aside").classList.add("open");
+      toast("Файл выбран. Нажмите «Сформировать план».");
       el("import").textContent = f.name.slice(0, 30);
       dlg.close();
     };

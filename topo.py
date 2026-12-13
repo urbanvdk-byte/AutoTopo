@@ -411,3 +411,83 @@ def corners(p, unit):
                             0.09 * unit,
                         )
                     yield text("VERTICES", k, c, name, 1.77 * unit, RED)
+
+
+def vegetation(layer, key, h, unit):
+    if layer == "TREE_ROWS":
+        yield layer, key, h, GREEN, None, .18*unit, f"{unit} {unit}", None, 0
+        return
+    if h.geom_type == "Point":
+        yield layer, key, h.buffer(.92*unit), GREEN, "ffffff", .16*unit, "", None, 0
+        yield layer, key, h.buffer(.16*unit), GREEN, GREEN, .08*unit, "", None, 0
+
+
+def bank_ticks(h, unit, left=False):
+    # Right-hand downhill convention for directed OSM earth banks.
+    for i, d in enumerate(np.arange(.43*unit, h.length, .86*unit)):
+        a = h.interpolate(max(0,d-.25*unit))
+        b = h.interpolate(d+.25*unit)
+        dx,dy = b.x-a.x,b.y-a.y
+        norm = math.hypot(dx,dy)
+        if norm < 1e-8:
+            continue
+        p = h.interpolate(d)
+        length = (.98 if i%2 else 1.94)*unit*(-1 if left else 1)/norm
+        yield [(p.x,p.y),(p.x+dy*length,p.y-dx*length)]
+
+
+def slope_candidates(items):
+    # Detect only the upper edge of a steep band, not every contour in it.
+    from shapely.ops import substring
+    levels = []
+    banks = []
+    for a in items:
+        if a["layer"] == "RELIEF_CONTOURS":
+            for g in S.get_parts(shape(a["geometry"])):
+                levels.append((g, float(a["p"]["ele"])))
+        elif a["layer"] == "SLOPES":
+            banks.append(shape(a["geometry"]))
+    if len(levels)<2:
+        return
+    tree = S.STRtree([g for g,z in levels])
+    known = S.union_all(banks)
+    for g,z in levels:
+        nearby = [(levels[j][0],levels[j][1]-z) for j in tree.query(g,predicate="dwithin",distance=10)
+                  if 0 < abs(levels[j][1]-z) <= 5]
+        for sign in (-1,1):
+            # Candidate neighbourhood by slope >= 1:3. Remove portions with
+            # equally steep terrain above, plus existing mapped crests.
+            zones = [line.buffer(min(10,abs(dz)*3)) for line,dz in nearby if dz*sign>0]
+            if sign<0:
+                band = g.intersection(S.union_all(zones))
+            elif zones:
+                band = band.difference(S.union_all(zones))
+        if banks:
+            band = band.difference(known.buffer(3))
+        for seg in S.get_parts(band):
+            if seg.length < 4:
+                continue
+            start=0
+            previous=None
+            n=math.ceil(seg.length)
+            for i in range(n+1):
+                side=None
+                if i<n:
+                    d=(i+.5)*seg.length/n
+                    p=seg.interpolate(d)
+                    a,b=seg.interpolate(d-.3),seg.interpolate(d+.3)
+                    sides=set()
+                    for lower,dz in nearby:
+                        if dz>=0 or p.distance(lower)>min(10,-3*dz):
+                            continue
+                        q=lower.interpolate(lower.project(p))
+                        cross=(b.x-a.x)*(q.y-p.y)-(b.y-a.y)*(q.x-p.x)
+                        if abs(cross)>.35*p.distance(q) and p.distance(q)>.05:
+                            sides.add(cross>0)
+                    if len(sides)==1:
+                        side=sides.pop()
+                if side!=previous:
+                    end=i*seg.length/n
+                    if previous is not None and end-start>=4:
+                        yield substring(seg,start,end), previous
+                    previous,start=side,end

@@ -18,8 +18,10 @@ def transform(g, a, b):
 
 
 def classify(p):
-    if p.get("layer_name"):
-        return p["layer_name"]
+    if p.get("man_made")=="embankment" or p.get("natural")=="earth_bank":
+        return "SLOPES"
+    if p.get("contour")=="elevation":
+        return "RELIEF_CONTOURS"
     if p.get("entrance"):
         return "BUILDING_ENTRANCES"
     if p.get("building") and p["building"] != "no":
@@ -59,7 +61,7 @@ def classify(p):
             "natural",
             dict(
                 tree="TREES",
-                tree_row="TREES",
+                tree_row="TREE_ROWS",
                 scrub="SHRUBS",
                 wood="GREEN_AREAS",
                 water="WATER",
@@ -165,7 +167,7 @@ def osm(d):
                     "ROAD_AXIS",
                     "SERVICE_ROADS",
                     "FOOTPATHS",
-                    "RETAINING_WALLS",
+                    "RETAINING_WALLS","SLOPES","TREE_ROWS","RELIEF_CONTOURS",
                 )
                 else S.LineString(coords)
             )
@@ -397,7 +399,7 @@ async def process(cfg, files, old=None):
                 tree = network[l]
                 idx = tree.query(g, predicate="dwithin", distance=0.6)
                 if len(idx):
-                    cover = S.union_all(tree.geometries.take(idx))
+                    cover = S.set_precision(S.union_all(tree.geometries.take(idx)),.001)
                     if g.difference(cover.buffer(0.6)).length < 0.5:
                         if match and key not in match["p"].setdefault(
                             "overture_segments", []
@@ -518,6 +520,10 @@ styles = {
     "FOOTPATHS": ("98a096", None, 0.45),
     "SIDEWALKS": ("969e92", None, 0.55),
     "RETAINING_WALLS": ("787975", None, 0.54),
+    "RELIEF_CONTOURS": ("a5764c", None, .19),
+    "SLOPES": ("313833", None, .31),
+    "TREE_ROWS": ("39705c", None, .26),
+    "TREES": ("39705c", "ffffff", .28),
     "FENCES": ("777f79", None, 0.24),
     "STAIRS": ("58666b", None, 0.48),
     "BUILDINGS_MINOR": ("7f8a91", "dfe3e4", 0.35),
@@ -594,6 +600,17 @@ def scene(p, hidden, mode, scale, context=False):
             stroke = "263238"
             fill = "ececec" if fill else None
         for h in parts(g):
+            if l in ("TREES","TREE_ROWS"):
+                yield from topo.vegetation(l,a["id"],h,unit)
+                continue
+            if l=="SLOPES" and h.geom_type=="LineString":
+                col="98633a" if a["src"]=="terrain" else stroke
+                yield l,a["id"],h,col,None,.17*unit,"",None,0
+                for tick in topo.bank_ticks(h,unit,a["p"].get("downhill")=="left"):
+                    mark=S.LineString(tick)
+                    if context or area.covers(mark):
+                        yield topo.line(l,a["id"],tick,col,.11*unit)
+                continue
             if technical and h.geom_type == "Point" and signs.point_code(a):
                 yield from signs.point_sign(l, a["id"], h, unit, signs.point_code(a))
                 continue
@@ -622,6 +639,7 @@ def scene(p, hidden, mode, scale, context=False):
                     if context or area.covers(line):
                         yield (l, a["id"], line, stroke, None, 0.32, "", None, 0)
         props = a["p"]
+        if l=="RELIEF_CONTOURS": continue
         target = a.get("target")
         name = props.get("addr:housenumber") or props.get("number")
         layer = "CADASTRE_TEXT" if l.startswith("CADASTRE") else "ADDRESS_TEXT"
@@ -804,6 +822,12 @@ def gis(p, hidden, fmt):
 def finish(p,id,parent,before):
     p.update(id=id,parent=parent,date=datetime.datetime.now(datetime.timezone.utc).isoformat())
     r = p["report"]
+    p["items"]=[a for a in p["items"] if a["src"]!="terrain"]
+    area=shape(p["items"][-1]["geometry"])
+    for i,(g,left) in enumerate(topo.slope_candidates(p["items"][:])):
+        p["items"].insert(-1,dict(id=f"terrain:{i}",layer="SLOPES",geometry=mapping(g),
+            p=dict(downhill="left" if left else "right",method="По горизонталям, уклон ≥ 1:3"),
+            src="terrain",grade="C",inside=area.intersects(g)))
     r.update(note=NOTE, credit=CREDIT, version=id, parent=parent)
     r["layers"] = {}
     for a in p["items"]:
@@ -902,7 +926,18 @@ async def run(request):
     p=req.get("plan")
     op=req["op"]
     mode,scale=req["mode"],int(req["scale"])
-    if op=="map":
+    if op=="mark":
+        before=p["items"][:]
+        area=shape(before[-1]["geometry"])
+        layer=req["layer"]
+        points=[(p["report"]["center"][0]+u,p["report"]["center"][1]-v) for u,v in req["points"]]
+        for g in ([S.Point(pt) for pt in points] if layer=="TREES" else [S.LineString(points)]):
+            if not area.covers(g) or not g.is_simple or (layer=="SLOPES" and g.length<.5):
+                raise ValueError("Размещайте объекты внутри границы, без самопересечений.")
+            p["items"].insert(-1,dict(id="manual:"+uuid.uuid4().hex,layer=layer,geometry=mapping(g),
+                p=dict(downhill=req["side"]) if layer=="SLOPES" else {},src="manual",grade="B",inside=True))
+        result=finish(p,req["id"],p["id"],before)
+    elif op=="map":
         result=view(p,mode,scale)
     elif op=="coordinates":
         result=coordinates(p,req["body"])
@@ -925,7 +960,21 @@ async def run(request):
                 props=f.get("properties") or {}
                 l=props.get("layer_name")
                 if l not in req["layers"]: l=classify(props) or cfg["layer"]
-                geom=mapping(S.force_2d(shape(f["geometry"])))
+                feature=shape(f["geometry"])
+                if l=="RELIEF_CONTOURS":
+                    try:
+                        z=float(next(props[k] for k in ("ele","elevation","height","ELEV","z") if k in props))
+                    except (TypeError,StopIteration,ValueError):
+                        zs=S.get_coordinates(feature,include_z=True)[:,2]
+                        z=zs[0] if len(zs) and np.allclose(zs,zs[0]) else math.nan
+                    if not math.isfinite(z):
+                        raise ValueError("Для каждой горизонтали укажите ele в метрах или постоянную Z.")
+                    props["ele"]=z
+                if l=="TREES" and feature.geom_type not in ("Point","MultiPoint"):
+                    raise ValueError("Деревья задаются точками.")
+                if l in ("SLOPES","RELIEF_CONTOURS","TREE_ROWS") and feature.geom_type not in ("LineString","MultiLineString"):
+                    raise ValueError("Для выбранного слоя нужны линии.")
+                geom=mapping(S.force_2d(feature))
                 files.append(dict(id=uuid.uuid4().hex,layer=l,properties=props,geometry=geom))
         if not cfg["q"] and files: cfg["sources"]=[]
         from urllib.parse import urlencode,unquote
@@ -941,7 +990,27 @@ async def run(request):
                     resolved[unquote(address.strip())]=[float(hit["lon"]),float(hit["lat"])]
                 except Exception:
                     raise ValueError("Адрес не найден или поиск недоступен. Введите широту, долготу.")
-        before=p["items"] if p else []
-        result=await process(cfg,files,before if cfg["merge"] else None)
+        before=p["items"][:] if p else []
+        if p and files and cfg["merge"] and not cfg["refresh"] and all(
+            cfg.get(k)==p["cfg"].get(k) for k in ("q","polygon","radius","mode","buffer","sources")
+        ):
+            # Add field data without fetching or re-projecting existing geometry.
+            result=p
+            result["cfg"]=cfg
+            area=shape(before[-1]["geometry"])
+            count=0
+            for f in files:
+                g=transform(shape(f["geometry"]),4326,p["report"]["epsg"])
+                if g.is_empty or not g.is_valid or not g.intersects(area):
+                    continue
+                count+=1
+                result["items"].insert(-1,dict(id="file:"+f["id"],layer=f["layer"],geometry=mapping(g),
+                    p=f["properties"],src="file",grade="B",inside=True,target=f["layer"]=="BUILDINGS"))
+            if not count:
+                raise ValueError("Нет корректных объектов внутри области.")
+            result["report"]["sources"]["file"]=dict(status="import",count=count,license="Материалы пользователя")
+        else:
+            keep=before if cfg["merge"] else [a for a in before if a["src"] in ("manual","file") and a["layer"] in ("SLOPES","TREES","TREE_ROWS","RELIEF_CONTOURS")]
+            result=await process(cfg,files,keep)
         finish(result,req["id"],cfg["parent"],before)
     return json.dumps(result,ensure_ascii=False,default=str)

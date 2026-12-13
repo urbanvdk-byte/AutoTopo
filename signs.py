@@ -19,6 +19,11 @@ DESCRIPTIONS = {
     "ROAD_AXIS": "Ось дороги или проезда",
     "FOOTPATHS": "Пешеходная связь по оси",
     "STAIRS": "Лестница, условный знак",
+    "TREES": "Дерево, центр ствола",
+    "TREE_ROWS": "Ряд деревьев без отдельных точек",
+    "RELIEF_CONTOURS": "Горизонталь",
+    "SLOPES": "Бровка, штрихи вниз по склону",
+    "ESTIMATED_BANK": "Расчётный откос по горизонталям",
     "FENCES": "Ограждение, тип не установлен",
     "RETAINING_WALLS": "Подпорная стена",
     "GATES": "Ворота, положение по точке",
@@ -95,6 +100,10 @@ def palette(l, stroke, fill, w):
 def entries(p, scale, hidden):
     objs = [a for a in p["items"] if a["inside"] and a["layer"] not in hidden]
     keys = {a["layer"] for a in objs}
+    if any(a["src"]=="terrain" for a in objs):
+        keys.add("ESTIMATED_BANK")
+        if not any(a["layer"]=="SLOPES" and a["src"]!="terrain" for a in objs):
+            keys.discard("SLOPES")
     if "SERVICE_ROADS" in keys:
         keys.add("ROAD_AXIS")
     if (
@@ -109,7 +118,7 @@ def entries(p, scale, hidden):
         keys.add("DIMENSIONS")
         if scale <= 200:
             keys.add("VERTICES")
-    if any(a["grade"] == "C" for a in objs):
+    if any(a["grade"] == "C" and a["src"]!="terrain" for a in objs):
         keys.add("APPROX")
     for l in POINTS:
         if not any(a["layer"] == l and point_code(a) for a in objs):
@@ -150,7 +159,21 @@ def legend(p, scale, hidden):
         yield txt(102, y, DESCRIPTIONS[l], min(1.47, gap * 0.38))
         x = 67
         c = S.Point(xy(x, y))
-        if l in POINTS:
+        if l in ("TREES","TREE_ROWS"):
+            from topo import vegetation
+            geom=c if l=="TREES" else S.LineString([xy(x-7,y),xy(x+7,y)])
+            for mark in vegetation(l,"",geom,s):
+                yield ("LEGEND",*mark[1:])
+        elif l=="RELIEF_CONTOURS":
+            yield ln(x-7,y,x+7,y,.13,"a5764c")
+        elif l in ("SLOPES","ESTIMATED_BANK"):
+            from topo import bank_ticks
+            g=S.LineString([xy(x-7,y+.72),xy(x+7,y+.72)])
+            col="98633a" if l=="ESTIMATED_BANK" else INK
+            yield "LEGEND","",g,col,None,.14*s,"",None,0
+            for tick in bank_ticks(g,s*.74):
+                yield line("LEGEND","",tick,col,.1*s)
+        elif l in POINTS:
             yield from point_sign("LEGEND", "", c, s, POINTS[l])
         elif l == "BUILDING_ENTRANCES":
             yield "LEGEND", "", c.buffer(
