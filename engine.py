@@ -218,6 +218,44 @@ def locate(q):
 def cadastre(num):
     raise ValueError("Загрузите участок в GeoJSON и выберите слой Участки.")
 
+# OSM data providers with global coverage and policies permitting app usage.
+# https://wiki.openstreetmap.org/wiki/Overpass_API#Instances_with_global_data_coverage
+OVERPASS_ENDPOINTS = (
+    "https://maps.vk.com/osm/tools/overpass/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
+)
+
+
+async def fetch_osm(bounds):
+    from urllib.parse import urlencode
+    from js import AbortSignal
+
+    w, south, e, n = bounds
+    query = (
+        f"[out:json][timeout:25];(nwr({south},{w},{n},{e})"
+        "[~'^(building|highway|amenity|leisure|natural|landuse|barrier|waterway|parking|entrance|building:part|man_made|place)$'~'.'];);"
+        "(._;>;);out body;"
+    )
+    params = urlencode({"data": query})
+    failures = []
+    for endpoint in OVERPASS_ENDPOINTS:
+        try:
+            response = await pyfetch(endpoint + "?" + params, signal=AbortSignal.timeout(35000))
+            if not response.ok:
+                raise RuntimeError(f"HTTP {response.status}")
+            data = await response.json()
+            if not isinstance(data, dict) or not isinstance(data.get("elements"), list):
+                raise ValueError("некорректный ответ")
+            if data.get("remark"):
+                raise ValueError(str(data["remark"])[:140])
+            return data, endpoint, failures
+        except Exception as exc:
+            host = endpoint.split("/")[2]
+            detail = str(exc).replace("\n", " ")[:150]
+            failures.append(f"{host}: {detail or type(exc).__name__}")
+    raise RuntimeError("Оба сервера OSM не ответили корректно. " + "; ".join(failures))
+
+
 async def process(cfg, files, old=None):
     q = cfg["q"]
     num = cfg["cad"]
@@ -282,14 +320,23 @@ async def process(cfg, files, old=None):
             raw[s]=json.loads(gzip.decompress(payload) if payload.startswith(b"\x1f\x8b") else payload)
         elif s=="osm":
             try:
-                from urllib.parse import urlencode
-                w,south,e,n = b
-                query=f"[out:json][timeout:25];(nwr({south},{w},{n},{e})[~'^(building|highway|amenity|leisure|natural|landuse|barrier|waterway|parking|entrance|building:part|man_made|place)$'~'.'];);(._;>;);out body;"
-                result=await pyfetch("https://overpass-api.de/api/interpreter?"+urlencode({"data":query}),signal=__import__("js").AbortSignal.timeout(35000))
-                raw[s]=await result.json()
-                info.update(status="online",date=datetime.date.today().isoformat())
-            except Exception:
-                info.update(status="error",error="Сервис OSM недоступен. Повторите позже или загрузите GeoJSON.")
+                raw[s], endpoint, failures = await fetch_osm(b)
+                info.update(status="online",date=datetime.date.today().isoformat(),endpoint=endpoint)
+                if failures:
+                    info["attempt_errors"] = failures
+            except Exception as exc:
+                info.update(status="error",error=str(exc))
+                if local:
+                    # An explicitly requested refresh must not destroy the usable local snapshot.
+                    try:
+                        response = await pyfetch("data/osm.gz")
+                        if not response.ok:
+                            raise RuntimeError(f"HTTP {response.status}")
+                        payload = await response.bytes()
+                        raw[s] = json.loads(gzip.decompress(payload) if payload.startswith(b"\x1f\x8b") else payload)
+                        info.update(status="cache")
+                    except Exception:
+                        pass
         else:
             info.update(status="error",error="Overture доступен в демонстрационной области.")
         report["sources"][s]=info
@@ -449,10 +496,10 @@ async def process(cfg, files, old=None):
                     "C",
                 )
     if not any(a["inside"] and a["grade"] != "D" for a in items):
-        raise ValueError(
-            "Нет данных в границах. "
-            + str({s: i.get("error", "") for s, i in report["sources"].items()})
-        )
+        failures = [i["error"] for i in report["sources"].values() if i.get("error")]
+        if failures:
+            raise ValueError("Не удалось загрузить данные. " + "; ".join(failures) + " Повторите позже или загрузите GeoJSON.")
+        raise ValueError("В выбранных границах нет подходящих объектов. Проверьте адрес и увеличьте область.")
     if not any(a["src"] == "file" and a["inside"] for a in items) and files:
         raise ValueError(
             "Геометрия файла вне области. Проверьте адрес и систему координат или очистите адрес."
