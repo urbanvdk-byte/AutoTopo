@@ -131,10 +131,12 @@
       </aside>
       <div id="map">
         <canvas></canvas>
+        <div id="satellite-map" hidden aria-label="Спутниковая карта Яндекса"></div>
         <div class="float left">
           <button id="style">
             <i data-lucide="map"></i><span>Топоплан</span
             ><i data-lucide="chevron-down"></i></button
+          ><button id="basemap" title="Подложка карты" aria-pressed="false"><i data-lucide="layers"></i><span>Подложка</span><i data-lucide="chevron-down"></i></button
           ><button id="legend" title="Условные обозначения">
             <i data-lucide="list"></i><span>Знаки</span></button
           ><button id="status"><em></em><span>План готов</span></button>
@@ -193,6 +195,6 @@
     </main>
     <dialog></dialog>
     <div id="toast" hidden></div>
-    <script src="fflate.js"></script><script src="jspdf.js"></script><script src="analysis.js"></script><script src="local.js"></script><script src="app.js"></script>
+    <script src="fflate.js"></script><script src="jspdf.js"></script><script src="analysis.js"></script><script src="local.js"></script><script src="app.js"></script><script src="satellite.js"></script>
   </body>
 </html>

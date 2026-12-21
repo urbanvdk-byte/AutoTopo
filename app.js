@@ -321,6 +321,7 @@ function visible(a) {
 }
 function draw() {
   if (!data) return;
+  window.autoTopoSatellite?.planChanged();
   const c = ctx,
     d = devicePixelRatio;
   c.setTransform(d, 0, 0, d, 0, 0);
@@ -516,6 +517,7 @@ canvas.onpointermove = (e) => {
 };
 canvas.onpointercancel = () => (drag = null);
 function setTool(t) {
+  if (t && window.autoTopoSatellite?.active()) window.autoTopoSatellite.close();
   tool = t;
   points = [];
   canvas.style.cursor = t ? "crosshair" : "grab";
